@@ -1,0 +1,918 @@
+============================================================
+LINUXCNC PID TUNING — BURNY CNC RETROFIT
+Mesa 7i97T + CMC analog servo drives
+============================================================
+
+OBJECTIVE
+
+Configure the X-axis PID controller to achieve:
+
+- Stable position control.
+- Accurate positioning.
+- Minimum following error.
+- Smooth acceleration and deceleration.
+- No oscillations or vibrations.
+- Minimum overshoot.
+- Stable operation in both directions.
+
+
+============================================================
+STEP 1. BACKUP CURRENT CONFIGURATION
+============================================================
+
+Before changing anything, back up the working LinuxCNC
+configuration directory.
+
+Usually located in:
+
+~/linuxcnc/configs/
+
+Back up the following files:
+
+- *.ini
+- *.hal
+- custom.hal
+- custom_postgui.hal
+- MesaCT configuration files.
+
+Do not regenerate the configuration using MesaCT during
+PID tuning, because it may overwrite manual changes.
+
+
+============================================================
+STEP 2. VERIFY MACHINE SAFETY
+============================================================
+
+Before enabling servo motion:
+
+1. Disconnect or disable the plasma cutting system.
+2. Verify the independent hardware emergency stop.
+3. Verify positive and negative limit switches.
+4. Verify that the drive can be disabled reliably.
+5. Verify the drive fault response.
+6. Position the axis away from mechanical travel limits.
+7. Ensure nobody is inside the machine's movement area.
+8. Verify that the gantry cannot rack during testing.
+9. Resolve any LinuxCNC real-time latency errors.
+
+Do not continue with powered tuning until these conditions
+are satisfied.
+
+Software E-stop alone is not sufficient.
+
+
+============================================================
+STEP 3. VERIFY ENCODER SCALE
+============================================================
+
+Start LinuxCNC with servo drives disabled.
+
+Open:
+
+Machine -> Show HAL Configuration
+
+Find:
+
+hm2_7i97.0.encoder.00.count
+hm2_7i97.0.encoder.00.position
+hm2_7i97.0.encoder.00.velocity
+hm2_7i97.0.encoder.00.scale
+
+Our last provisional X-axis encoder scale:
+
+ENCODER_SCALE = -1688
+
+This means approximately 1688 encoder counts per mm.
+
+Calculate the correct value using:
+
+ENCODER_SCALE = Change in counts / Actual displacement
+
+Measure displacement over a sufficiently long distance
+when safe mechanical movement is possible.
+
+Verify:
+
+- Positive physical movement = increasing position.
+- Negative physical movement = decreasing position.
+- Actual displacement matches LinuxCNC displacement.
+
+Save the calibrated value in the INI file.
+
+
+============================================================
+STEP 4. VERIFY ANALOG OUTPUT SCALING
+============================================================
+
+Find the following HAL pins and parameters:
+
+hm2_7i97.0.pwmgen.00.value
+hm2_7i97.0.pwmgen.00.scale
+hm2_7i97.0.pwmgen.00.enable
+
+For this procedure, we will assume voltage-based scaling:
+
+pwmgen.00.scale = 10
+
+This means approximately:
+
+PID output     Analog voltage
+-----------------------------
+   -10             -10 V
+    -1              -1 V
+     0               0 V
+    +1              +1 V
+   +10             +10 V
+
+Verify this relationship with a multimeter while the
+drive is physically disabled.
+
+Measure between:
+
+Mesa TB3-4 AOUT0
+Mesa TB3-3 GND0
+
+IMPORTANT:
+
+Encoder scale and analog output scale are completely
+different parameters.
+
+If the current configuration uses velocity-based scaling,
+the PID gain units and FF1 values will be different.
+
+Do not change scaling without checking the generated HAL.
+
+
+============================================================
+STEP 5. VERIFY PID CONNECTIONS IN HAL
+============================================================
+
+Open a terminal while LinuxCNC is running.
+
+Execute:
+
+halcmd show pin pid
+halcmd show param pid
+halcmd show sig
+halcmd show thread
+
+Find the X-axis PID controller.
+
+It will probably be named:
+
+pid.x
+
+Alternatively:
+
+pid.0
+
+The following instructions assume pid.x.
+
+Verify the signal flow:
+
+joint.0.motor-pos-cmd
+    -> pid.x.command
+
+hm2_7i97.0.encoder.00.position
+    -> pid.x.feedback
+    -> joint.0.motor-pos-fb
+
+pid.x.output
+    -> hm2_7i97.0.pwmgen.00.value
+
+joint.0.amp-enable-out
+    -> pid.x.enable
+
+Verify that PID calculations are executed in servo-thread.
+
+Typical servo period:
+
+SERVO_PERIOD = 1000000
+
+This corresponds to:
+
+1 ms
+1000 calculations per second.
+
+Verify that Mesa feedback is read before PID calculations
+and that the resulting command is written afterward.
+
+Do not duplicate connections already created by MesaCT.
+
+
+============================================================
+STEP 6. VERIFY NEGATIVE FEEDBACK
+============================================================
+
+This is one of the most important steps.
+
+A positive position error must produce physical movement
+that reduces the position error.
+
+Verify analog command polarity and encoder direction
+independently before closing the PID loop.
+
+Expected behavior:
+
+Positive position error
+    -> Corrective analog command
+    -> Positive encoder position change
+    -> Position error decreases
+
+If the position error increases instead of decreasing,
+the feedback loop has the wrong polarity.
+
+This can cause servo runaway.
+
+Immediately disable the drive if this occurs.
+
+Correct the analog command polarity or encoder direction
+as appropriate, with the drive disabled.
+
+Do not attempt to solve a polarity problem using PID gains.
+
+
+============================================================
+STEP 7. CONFIGURE INITIAL PID PARAMETERS
+============================================================
+
+Open the LinuxCNC INI configuration file.
+
+Find:
+
+[JOINT_0]
+
+Typical PID parameters:
+
+P = 0
+I = 0
+D = 0
+FF0 = 0
+FF1 = 0
+FF2 = 0
+BIAS = 0
+DEADBAND = 0.0004
+
+These are initialization values, not operational gains.
+
+With all gains at zero, the axis will not actively hold
+its position.
+
+The deadband example is based on our provisional encoder
+scale of 1688 counts/mm.
+
+Encoder resolution:
+
+1 / 1688 = 0.0005924 mm/count
+
+Half-count resolution:
+
+0.0002962 mm
+
+Therefore, 0.0004 mm is a reasonable initial deadband
+for evaluating encoder quantization.
+
+It does not represent actual machine accuracy.
+
+Also configure:
+
+MAX_VELOCITY
+MAX_ACCELERATION
+MAX_OUTPUT
+FERROR
+MIN_FERROR
+
+Use conservative commissioning limits based on verified
+drive response, stopping distance and mechanical clearance.
+
+IMPORTANT:
+
+MAX_OUTPUT = 0 means unlimited PID output.
+It does NOT mean zero output.
+
+Use a verified nonzero output limit during tuning.
+
+Check whether MAX_OUTPUT is actually connected to
+pid.x.maxoutput in the HAL file.
+
+Keep following-error protection active.
+
+
+============================================================
+STEP 8. OPEN PID CALIBRATION WINDOW
+============================================================
+
+Start LinuxCNC using the AXIS interface.
+
+Open:
+
+Machine -> Calibration
+
+Alternatively, execute:
+
+emccalib
+
+Select JOINT_0 or the corresponding X-axis tab.
+
+Depending on the generated HAL/INI configuration, the
+following parameters should be available:
+
+P
+I
+D
+FF0
+FF1
+FF2
+BIAS
+DEADBAND
+MAX_OUTPUT
+
+The calibration window allows testing parameters without
+restarting LinuxCNC after every modification.
+
+Typical buttons:
+
+Test   - Apply temporary values.
+OK     - Accept tested values.
+Cancel - Restore previous values.
+Save   - Save accepted values to the INI file.
+
+If parameters are missing, inspect the HAL file and verify
+that the parameters reference the INI variables.
+
+Example:
+
+setp pid.x.Pgain [JOINT_0]P
+setp pid.x.Igain [JOINT_0]I
+setp pid.x.Dgain [JOINT_0]D
+setp pid.x.FF0 [JOINT_0]FF0
+setp pid.x.FF1 [JOINT_0]FF1
+setp pid.x.FF2 [JOINT_0]FF2
+setp pid.x.bias [JOINT_0]BIAS
+setp pid.x.deadband [JOINT_0]DEADBAND
+setp pid.x.maxoutput [JOINT_0]MAX_OUTPUT
+
+
+============================================================
+STEP 9. OPEN HAL SCOPE
+============================================================
+
+In AXIS:
+
+Machine -> HAL Scope
+
+Alternatively, execute in a terminal:
+
+halscope
+
+Select:
+
+Sampling thread: servo-thread
+Sample multiplier: 1
+
+For a 1 ms servo period:
+
+Sampling frequency = 1000 Hz
+
+Configure the following channels:
+
+CHANNEL 1:
+joint.0.motor-pos-cmd
+
+Commanded position [mm].
+
+CHANNEL 2:
+joint.0.motor-pos-fb
+
+Actual position [mm].
+
+CHANNEL 3:
+joint.0.f-error
+
+Following error [mm].
+
+CHANNEL 4:
+pid.x.output
+
+PID output [V, assuming voltage scaling].
+
+CHANNEL 5:
+hm2_7i97.0.encoder.00.velocity
+
+Actual velocity [mm/s].
+
+CHANNEL 6:
+joint.0.vel-cmd
+
+Commanded velocity [mm/s], if available.
+
+CHANNEL 7:
+pid.x.saturated
+
+Indicates whether PID output has reached its limit.
+
+Initial horizontal scale:
+
+100 ms/div
+
+For longer movements:
+
+500 ms/div
+
+Trigger source:
+
+Commanded velocity.
+
+Trigger mode:
+
+Normal or Single.
+
+Capture acceleration, constant velocity, deceleration
+and the final stationary position.
+
+
+============================================================
+STEP 10. TUNE PROPORTIONAL GAIN (P)
+============================================================
+
+Keep:
+
+I = 0
+D = 0
+FF0 = 0
+FF1 = 0
+FF2 = 0
+BIAS = 0
+
+P produces corrective output proportional to the
+position error.
+
+Equation:
+
+Output = P * Position_error
+
+For voltage-based output:
+
+P units = V/mm
+
+Select a small initial P based on the measured drive
+response and verified output limit.
+
+For example, if:
+
+P = 0.1 V/mm
+
+Then:
+
+Error = 0.1 mm -> Output = 0.01 V
+Error = 1.0 mm -> Output = 0.10 V
+Error = 5.0 mm -> Output = 0.50 V
+
+This is a mathematical example, not a verified safe
+starting gain for this machine.
+
+Procedure:
+
+1. Set a conservative initial P.
+2. Verify stable stationary position control.
+3. Perform a short, slow incremental jog.
+4. Observe HAL Scope.
+5. Stop and disable the drive before changing gains.
+6. Increase P in small increments if necessary.
+7. Repeat the same movement.
+8. Compare following error and settling behavior.
+
+If P is too low:
+
+- Slow response.
+- Large following error.
+- Weak position correction.
+
+If P is too high:
+
+- Overshoot.
+- Oscillations.
+- Motor vibration.
+- Mechanical noise.
+
+Stop immediately if instability appears.
+
+Return to the previous stable gain and retain a
+reasonable stability margin.
+
+Do not deliberately create sustained oscillations on
+the industrial machine.
+
+
+============================================================
+STEP 11. TUNE VELOCITY FEEDFORWARD (FF1)
+============================================================
+
+FF1 is especially important for analog velocity drives.
+
+The CMC drive already controls motor velocity using
+the motor tachometer.
+
+LinuxCNC can therefore anticipate the required speed
+instead of relying entirely on position error.
+
+Equation:
+
+Output_FF1 = FF1 * Commanded_velocity
+
+With voltage-based output:
+
+FF1 units = V/(mm/s)
+
+Estimate FF1 from measured steady-state drive response:
+
+FF1 = Analog_voltage / Actual_velocity
+
+Example measurement:
+
+Analog voltage = 1 V
+Actual velocity = 20 mm/s
+
+Therefore:
+
+FF1 = 1 / 20
+FF1 = 0.05
+
+This is an example only.
+
+Procedure:
+
+1. Keep the stable P value.
+2. Keep I and D at zero.
+3. Measure average PID output and actual velocity during
+   the constant-speed portion of a stable movement.
+4. Calculate an initial FF1 estimate.
+5. Apply a conservative portion of the calculated value.
+6. Perform the same movement again.
+7. Observe following error during constant velocity.
+8. Adjust FF1 gradually.
+
+If actual position consistently lags behind the command
+during positive movement:
+
+FF1 may be too low.
+
+If actual position consistently leads the command:
+
+FF1 may be too high.
+
+Repeat the test in both directions.
+
+Goal:
+
+Following error should be close to zero during
+constant-velocity movement.
+
+If output is scaled in mm/s instead of volts, correctly
+calibrated FF1 will normally be approximately 1.0.
+
+
+============================================================
+STEP 12. TUNE ACCELERATION FEEDFORWARD (FF2)
+============================================================
+
+FF2 compensates for errors associated with acceleration
+and deceleration.
+
+Equation:
+
+Output_FF2 = FF2 * Commanded_acceleration
+
+Start with:
+
+FF2 = 0
+
+Observe HAL Scope during:
+
+- Acceleration.
+- Constant velocity.
+- Deceleration.
+
+If constant-velocity error is small but significant
+repeatable error appears during acceleration, FF2 may
+help.
+
+Procedure:
+
+1. Keep the tuned P and FF1.
+2. Introduce a small FF2 value.
+3. Repeat the same movement.
+4. Compare acceleration and deceleration error peaks.
+5. Adjust FF2 gradually.
+6. Remove FF2 if it makes the response worse.
+
+FF2 is optional.
+
+Do not use FF2 to compensate for excessive acceleration,
+mechanical backlash or an incorrectly tuned drive.
+
+
+============================================================
+STEP 13. TUNE INTEGRAL GAIN (I)
+============================================================
+
+Integral gain compensates for persistent position error.
+
+Equation:
+
+Output_I = I * Integral(Position_error * dt)
+
+Start with:
+
+I = 0
+
+Check whether a persistent error remains after the axis
+has stopped.
+
+If the position error is already acceptable, leave I = 0.
+
+Otherwise:
+
+1. Introduce a small I value.
+2. Repeat the same movement.
+3. Observe final position error.
+4. Observe settling time.
+5. Increase I only if necessary.
+
+If I is too high:
+
+- Slow oscillations.
+- Overshoot.
+- Position hunting.
+- Long settling time.
+
+Verify that the integral contribution cannot accumulate
+excessively.
+
+Relevant HAL parameter:
+
+pid.x.maxerrorI
+
+Do not use integral gain to hide mechanical backlash,
+drive offset or incorrect encoder scaling.
+
+
+============================================================
+STEP 14. TUNE DERIVATIVE GAIN (D)
+============================================================
+
+Derivative gain responds to the rate of change of error.
+
+Equation:
+
+Output_D = D * d(Position_error)/dt
+
+Start with:
+
+D = 0
+
+Our CMC drive already has an internal velocity feedback
+loop through the motor tachometer.
+
+Therefore, derivative gain in LinuxCNC may not be needed.
+
+Only investigate D if the remaining response requires
+additional damping.
+
+Procedure:
+
+1. Introduce a small D value.
+2. Repeat the same movement.
+3. Observe overshoot and settling time.
+4. Observe noise in PID output.
+5. Remove D if it increases vibration or noise.
+
+Excessive D amplifies encoder noise.
+
+Do not assume that every servo requires nonzero P, I
+and D simultaneously.
+
+
+============================================================
+STEP 15. OPTIMIZE DEADBAND
+============================================================
+
+Start with the previously calculated value:
+
+DEADBAND = 0.0004
+
+Observe the stationary axis.
+
+If the motor continuously hunts between adjacent
+encoder counts, inspect the encoder signal and PID output.
+
+A slightly larger deadband may help.
+
+However, excessive deadband reduces position accuracy.
+
+Do not increase deadband simply to hide unstable tuning
+or mechanical problems.
+
+
+============================================================
+STEP 16. TEST DIFFERENT VELOCITIES
+============================================================
+
+After obtaining stable low-speed operation, gradually
+increase the test velocity within verified machine limits.
+
+Test at approximately:
+
+10% of intended operating velocity
+25%
+50%
+75%
+100%
+
+Do not proceed to the next level until the current level
+has been verified.
+
+For every test, record:
+
+- Commanded velocity.
+- Actual velocity.
+- Maximum following error.
+- Steady-state following error.
+- Maximum PID output.
+- Overshoot.
+- Settling time.
+- Mechanical vibration.
+- Output saturation.
+
+Repeat in positive and negative directions.
+
+Do not increase velocity and acceleration simultaneously.
+
+
+============================================================
+STEP 17. TEST DIFFERENT ACCELERATIONS
+============================================================
+
+After velocity testing, gradually increase acceleration.
+
+Observe:
+
+- Following error during acceleration.
+- Following error during deceleration.
+- Maximum analog command.
+- Motor and drive behavior.
+- Mechanical vibration.
+- Gantry behavior.
+
+If PID output saturates:
+
+- Check drive capability.
+- Check acceleration settings.
+- Check mechanical resistance.
+- Check analog scaling.
+- Check the PID output limit.
+
+Increasing P will not solve a physical limitation.
+
+
+============================================================
+STEP 18. CONFIGURE FOLLOWING ERROR LIMITS
+============================================================
+
+Relevant INI parameters:
+
+FERROR
+MIN_FERROR
+
+FERROR:
+
+Following-error limit at maximum joint velocity.
+
+MIN_FERROR:
+
+Minimum following-error limit at low velocity.
+
+Determine appropriate values from actual HAL Scope
+measurements and the machine's safety and accuracy
+requirements.
+
+The limits must allow normal movement while detecting
+abnormal tracking errors.
+
+Do not disable following-error protection or use
+excessively large values to hide poor PID tuning.
+
+
+============================================================
+STEP 19. SAVE FINAL CONFIGURATION
+============================================================
+
+Save accepted parameters using the Calibration window.
+
+Alternatively, manually update the INI file.
+
+Record final values:
+
+[JOINT_0]
+
+P =
+I =
+D =
+FF0 =
+FF1 =
+FF2 =
+BIAS =
+DEADBAND =
+MAX_OUTPUT =
+ENCODER_SCALE =
+MAX_VELOCITY =
+MAX_ACCELERATION =
+FERROR =
+MIN_FERROR =
+
+Restart LinuxCNC.
+
+Verify that the saved values are loaded correctly.
+
+Repeat the low-speed test after restarting.
+
+
+============================================================
+STEP 20. FINAL VALIDATION
+============================================================
+
+Perform the following tests:
+
+1. Stationary position holding.
+2. Short incremental movement.
+3. Long-distance movement.
+4. Positive-direction movement.
+5. Negative-direction movement.
+6. Repeated direction changes.
+7. Low-speed movement.
+8. Normal cutting-speed movement.
+9. Maximum approved travel speed.
+10. Acceleration and deceleration.
+11. Homing.
+12. Limit switch response.
+13. Emergency stop response.
+14. Drive fault response.
+15. Controller restart.
+16. Communication-loss response.
+
+Perform protective-function tests under a controlled
+commissioning procedure.
+
+Only after the X-axis is fully validated should we
+repeat the tuning procedure for the Y-axis.
+
+Do not blindly copy X-axis gains to the Y-axis.
+
+Different mechanical mass, friction, inertia and drive
+response may require different PID parameters.
+
+
+============================================================
+RECOMMENDED TUNING ORDER
+============================================================
+
+1. Encoder scale.
+2. Analog output scale.
+3. Feedback polarity.
+4. P.
+5. FF1.
+6. FF2, if necessary.
+7. I, if necessary.
+8. D, if necessary.
+9. Deadband.
+10. Maximum velocity.
+11. Maximum acceleration.
+12. Following-error limits.
+13. Final validation.
+
+
+============================================================
+DATA TO COLLECT FOR CHATGPT ANALYSIS
+============================================================
+
+For every tuning iteration, provide:
+
+1. Screenshot of HAL Scope.
+2. Screenshot of Calibration window.
+3. Current JOINT_0 INI section.
+4. Relevant PID and PWM HAL configuration.
+5. Commanded movement distance.
+6. Commanded velocity.
+7. Current acceleration.
+8. Actual mechanical behavior.
+
+Save the HAL Scope data where possible.
+
+Change only one PID parameter at a time.
+
+This will allow systematic analysis of the influence
+of every parameter.
+
+============================================================
+END OF PROCEDURE
+============================================================
