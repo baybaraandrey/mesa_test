@@ -1,0 +1,193 @@
+HYPERTHERM SENSOR PHC -> MESA 7i97T
+CNC DB25 / Mesa TB5 wiring checklist
+====================================
+
+PURPOSE: Retain the Hypertherm Sensor PHC for torch-height control.
+LinuxCNC starts a PHC cut cycle and receives its status signals.
+
+READ FIRST
+- All PHC pin numbers below refer to its CNC-interface DB25 connector.
+  NOT the separate 15-pin plasma interface or 9-pin lifter connector.
+- All Mesa pin numbers below refer to terminal block TB5.
+- PHC +12 V means PHC FIELD +12 V, NOT Mesa 5 V logic power.
+- PHC FIELD COMMON is NOT automatically Mesa logic GND or chassis earth.
+- The PHC signal pairs are optoisolated: outputs do not generate a voltage
+  by themselves. External circuit power is required.
+- Power OFF and isolate plasma ignition before wiring or low-voltage testing.
+  A Cycle Start command can fire the torch if the plasma source is connected.
+- Verify all wire labels, connector orientation, existing harness wiring,
+  supply voltage/current rating, and the safety chain before power-up.
+- PHC manual: maximum 24 V and 30 mA through any PHC optoisolator.
+- This is a PROPOSED connection plan, not an as-built or safety-certified design.
+
+STEP 1 - CYCLE START: LINUXCNC -> PHC
+------------------------------------
+1. PHC DB25-12  (+12 V FIELD)    -> Mesa TB5-14 (OUT0+)
+   # Provides +12 V to the isolated Mesa switch.
+
+2. Mesa TB5-13 (OUT0-)          -> PHC DB25-11 (CYCLE START IN+)
+   # When OUT0 turns ON, +12 V reaches the PHC's start input.
+
+3. PHC DB25-23 (CYCLE START IN-) -> PHC DB25-6 (FIELD COMMON)
+   # Completes the start-input current loop.
+
+   FUNCTION: OUT0 ON = PHC begins its automated cutting cycle.
+   OUT0 must default OFF at startup and whenever the machine is inhibited.
+
+STEP 2 - MOTION READY: PHC -> LINUXCNC
+--------------------------------------
+4. PHC DB25-12  (+12 V FIELD)   -> PHC DB25-17 (MOTION OUT+)
+   # Supplies +12 V to the PHC isolated output switch.
+
+5. PHC DB25-4 (MOTION OUT-)     -> Mesa TB5-1 (IN8)
+   # Mesa reads the PHC Motion output when its isolator conducts.
+
+6. PHC DB25-6 (FIELD COMMON)   -> Mesa TB5-3 (IN COMMON 8,9)
+   # Return for Mesa IN8 and IN9; shared by both inputs.
+
+   FUNCTION: PHC Motion means ignition and PHC pierce-delay sequence
+   have completed; LinuxCNC can then begin XY cutting motion.
+   Check actual polarity in HAL before using the signal.
+
+STEP 3 - ERROR / BREAKAWAY: PHC -> LINUXCNC
+-------------------------------------------
+7. PHC DB25-12 (+12 V FIELD)    -> PHC DB25-15 (ERROR OUT+)
+   # Supplies +12 V to the PHC isolated error output.
+
+8. PHC DB25-2 (ERROR OUT-)      -> Mesa TB5-2 (IN9)
+   # Mesa receives PHC error or breakaway status.
+
+9. Mesa TB5-3 (IN COMMON 8,9)   -> PHC DB25-6 (FIELD COMMON)
+   # Same common already wired in Step 2; do not duplicate unnecessarily.
+
+   FUNCTION: Stop the cut when a PHC fault is detected. The PHC DIP
+   configuration determines whether this output is ERROR or BREAKAWAY.
+
+STEP 4 - RETRACT COMPLETE: PHC -> LINUXCNC
+-----------------------------------------
+10. PHC DB25-12 (+12 V FIELD)   -> PHC DB25-16 (RETRACT OUT+)
+    # Supplies +12 V to the isolated retract-status output.
+
+11. PHC DB25-3 (RETRACT OUT-)   -> Mesa TB5-4 (IN10)
+    # Mesa receives the "torch retracted" confirmation.
+
+12. PHC DB25-6 (FIELD COMMON)  -> Mesa TB5-6 (IN COMMON 10,11)
+    # Return for Mesa IN10 (and IN11 if used).
+
+    FUNCTION: LinuxCNC can wait for safe torch retraction before
+    rapid travel to the next cut.
+
+STEP 5 - AUTO DISABLE / CORNER HOLD: LINUXCNC -> PHC
+---------------------------------------------------
+13. PHC DB25-12 (+12 V FIELD)   -> Mesa TB5-16 (OUT1+)
+    # Powers the Mesa OUT1 isolated switch.
+
+14. Mesa TB5-15 (OUT1-)        -> PHC DB25-10 (AUTO DISABLE IN+)
+    # PHC receives the active corner-hold command.
+
+15. PHC DB25-22 (AUTO DISABLE IN-) -> PHC DB25-6 (FIELD COMMON)
+    # Completes the corner-hold input loop.
+
+    FUNCTION: OUT1 ON freezes the PHC's automatic voltage-based
+    torch-height correction; useful at corners and during acceleration.
+    Requires suitable LinuxCNC HAL logic; NOT simply a constant ON signal.
+
+STEP 6 - PHC INTERLOCK: HARDWARE SAFETY, NOT MESA GPIO
+-----------------------------------------------------
+16. PHC DB25-14 (INTERLOCK) -> approved dry NC safety contact -> PHC DB25-1
+    # Contact closed only when the machine is in a permitted state.
+
+    FUNCTION: Opening this PHC interlock inhibits PHC lifter motor power.
+    Keep it in the verified hardware safety chain. Do NOT use a Mesa-only
+    software output as the machine's emergency-stop protection.
+    If an interlock circuit is already installed, inspect and verify it
+    before changing it. Do not bypass machine safety for operation.
+
+UNUSED FOR BASIC SINGLE-TORCH CONNECTION
+----------------------------------------
+- PHC DB25-9/21  IHS SYNC          # Optional multiple-torch synchronization.
+- PHC DB25-18/5  IHS COMPLETE     # Optional pre-ignition feedback.
+- Other PHC field +12 V / common pins are available, but the above
+  checklist uses pin 12 for +12 V and pin 6 for field common.
+
+MESA TB5 REFERENCE (FROM MESA 7i97T MANUAL)
+------------------------------------------
+TB5-1  IN8                       TB5-13 OUT0-
+TB5-2  IN9                       TB5-14 OUT0+
+TB5-3  IN COMMON 8,9             TB5-15 OUT1-
+TB5-4  IN10                      TB5-16 OUT1+
+TB5-6  IN COMMON 10,11
+
+SAFETY / VALIDATION CHECKS BEFORE LIVE CUTTING
+---------------------------------------------
+[ ] Plasma start/ignition physically disabled for low-voltage I/O checks.
+[ ] Check PHC DB25-12 to DB25-6: approx. +12 V DC under a suitable load.
+[ ] Verify OUT0 and OUT1 are OFF during PC/Mesa boot, E-stop and shutdown.
+[ ] Confirm the PHC +12 V supply can supply total connected input current.
+[ ] Verify every PHC output's OUT+/OUT- polarity, and check Mesa input levels
+    under controlled, non-firing conditions; these are NOT dry relay contacts.
+[ ] Check that no PHC optocoupler exceeds 24 V or 30 mA.
+[ ] Confirm Mesa field input group commons are wired as shown.
+[ ] Check HAL input state transitions; invert logic as needed.
+[ ] Confirm error, timeout, retract and unexpected loss of Motion handling.
+[ ] Confirm safe hardware interlock and independent E-stop behavior.
+[ ] Confirm PHC-to-plasma START/TRANSFER/ARC-VOLTAGE wiring separately.
+[ ] Only then commission the actual plasma source under qualified supervision.
+
+IMPORTANT CORRECTION TO THE EARLIER PICTURE
+-------------------------------------------
+For Motion, Error and Retract signals, just wiring the PHC OUT+ and OUT-
+straight to a Mesa IN and COMMON does NOT create a complete live circuit.
+The +12 V feed shown in Steps 2-4 is needed for those optoisolated outputs.
+Use THIS text checklist rather than the earlier image for those connections.
+
+SOURCES
+-------
+1. Hypertherm, Sensor PHC Operation and Setup Guide, pp.29-32:
+   https://xnet.hypertherm.com/Xnet/library/download/?file=HYP104210
+   CNC DB25 signal table, isolator examples, operation and interlock.
+2. Mesa, 7i97T Ethernet Analog Servo Interface manual v1.2, pp.12,15-16:
+   7i97tman.pdf (uploaded project file).
+   Mesa TB5 terminals, isolated input characteristics and output polarity.
+
+NOTES
+-----
+- PHC status outputs require field-power bias as documented above; the
+  Mesa 7i97T input pairs share commons, so IN8/IN9 share TB5-3.
+- The input circuits use the Mesa's internal resistance, so a separate
+  external series resistor is not normally needed at +12 V. Verify actual
+  operating current remains within PHC limits.
+- PHC +12 V is used ONLY on the isolated TB5 field circuits, never Mesa
+  P3 logic power or encoder pins.
+
+
+
+
+
+CYCLE START
+PHC 12 (+12V)        -> Mesa TB5-14 (OUT0+)
+PHC 11 (Start+)      -> Mesa TB5-13 (OUT0-)
+PHC 23 (Start-)      -> PHC 6 (Common)
+
+MOTION READY
+PHC 12 (+12V)        -> PHC 17 (Motion+)
+PHC 4  (Motion-)     -> Mesa TB5-1 (IN8)
+PHC 6  (Common)      -> Mesa TB5-3 (IN Common 8,9)
+
+ERROR / BREAKAWAY
+PHC 12 (+12V)        -> PHC 15 (Error+)
+PHC 2  (Error-)      -> Mesa TB5-2 (IN9)
+PHC 6  (Common)      -> Mesa TB5-3 (already connected)
+
+RETRACT COMPLETE
+PHC 12 (+12V)        -> PHC 16 (Retract+)
+PHC 3  (Retract-)    -> Mesa TB5-4 (IN10)
+PHC 6  (Common)      -> Mesa TB5-6 (IN Common 10,11)
+
+AUTO DISABLE / CORNER HOLD
+PHC 12 (+12V)        -> Mesa TB5-16 (OUT1+)
+PHC 10 (Disable+)    -> Mesa TB5-15 (OUT1-)
+PHC 22 (Disable-)    -> PHC 6 (Common)
+
+HARDWARE INTERLOCK
+PHC 14               -> NC safety contact -> PHC 1
