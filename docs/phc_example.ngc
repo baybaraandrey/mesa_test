@@ -1,0 +1,47 @@
+; Hypertherm Sensor PHC example sequence for the burny_7i97t_test config.
+; WARNING: commissioning example only. Disable plasma ignition and physically
+; prevent torch firing before running this file.
+; PHC performs IHS, pierce height, ignition, and pierce delay internally.
+
+G21 G90
+M65 P0                 ; Cycle Start OFF before the cycle
+M65 P1                 ; Auto Disable OFF
+
+; Reject a stale PHC error and a stale Motion Ready state.
+M66 P1 L0
+O<phc_error> IF [#5399 GT 0]
+  (PHC error/breakaway is active)
+  M2
+O<phc_error> ENDIF
+M66 P0 L4 Q5
+O<phc_stale_motion> IF [#5399 LT 0]
+  (PHC Motion Ready did not clear)
+  M2
+O<phc_stale_motion> ENDIF
+
+; XY positioning is still under LinuxCNC control.
+G0 X100 Y100
+
+M64 P0                 ; Request PHC Cycle Start
+M66 P0 L1 Q10          ; Wait for Motion Ready rising edge
+O<phc_motion_timeout> IF [#5399 LT 0]
+  M65 P0
+  (PHC Motion Ready timeout: cycle cancelled)
+  M2
+O<phc_motion_timeout> ENDIF
+
+; Begin XY cutting only after PHC Motion Ready.
+F100
+G1 X200
+G1 Y200
+
+M65 P0                 ; End PHC cycle request; PHC begins retract
+M66 P2 L3 Q10          ; Wait for Retract Complete high
+O<phc_retract_timeout> IF [#5399 LT 0]
+  (PHC Retract Complete timeout: stop and inspect machine)
+  M2
+O<phc_retract_timeout> ENDIF
+
+G0 X100 Y100           ; Rapid reposition only after retract confirmation
+M65 P1
+M2

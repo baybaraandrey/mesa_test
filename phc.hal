@@ -1,0 +1,48 @@
+# Hypertherm Sensor PHC interface for the Mesa 7i97T.
+#
+# This file is deliberately separate from the MesaCT-generated HAL files.
+# The PHC outputs are gated by motion.motion-enabled so they are deasserted
+# with Machine OFF / E-stop.  The PHC must remain disconnected from ignition
+# while this interface is being commissioned.
+
+# The 7i97T isolated outputs are HostMot2 SSR channels.  OUT0 and OUT1 are
+# active when the corresponding SSR out pin is TRUE.  Keep these explicit
+# defaults unless electrical testing proves that the PHC input polarity needs
+# inversion.
+setp hm2_[MESA](BOARD).0.ssr.00.invert-00 0
+setp hm2_[MESA](BOARD).0.ssr.00.invert-01 0
+setp hm2_[MESA](BOARD).0.ssr.00.out-00 0
+setp hm2_[MESA](BOARD).0.ssr.00.out-01 0
+
+# Gate both PHC commands with the normal LinuxCNC machine-enable state.
+loadrt and2 count=2
+addf and2.0 servo-thread
+addf and2.1 servo-thread
+
+# M64/M65 P0 request PHC Cycle Start (OUT0).
+net phc-cycle-start-request <= motion.digital-out-00
+net phc-cycle-start-request => and2.0.in0
+net motion-enable => and2.0.in1
+net phc-cycle-start <= and2.0.out
+net phc-cycle-start => hm2_[MESA](BOARD).0.ssr.00.out-00
+
+# M64/M65 P1 request PHC Auto Disable / Corner Hold (OUT1).
+# No automatic corner detector is installed; assert this explicitly around
+# suitable slow-corner moves after the PHC signal behavior is verified.
+net phc-auto-disable-request <= motion.digital-out-01
+net phc-auto-disable-request => and2.1.in0
+net motion-enable => and2.1.in1
+net phc-auto-disable <= and2.1.out
+net phc-auto-disable => hm2_[MESA](BOARD).0.ssr.00.out-01
+
+# PHC status inputs.  The planned wiring is active-high when the PHC
+# optoisolator conducts.  If electrical testing shows active-low behavior,
+# replace input-08/09/10 with input-08-not/09-not/10-not respectively.
+net phc-motion-ready <= hm2_[MESA](BOARD).0.inmux.00.input-08
+net phc-motion-ready => motion.digital-in-00
+
+net phc-error <= hm2_[MESA](BOARD).0.inmux.00.input-09
+net phc-error => motion.digital-in-01
+
+net phc-retract-complete <= hm2_[MESA](BOARD).0.inmux.00.input-10
+net phc-retract-complete => motion.digital-in-02
