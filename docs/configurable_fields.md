@@ -12,7 +12,7 @@ Status: COMMISSIONING — NOT PRODUCTION READY
 | Parameter | Description | Current / possible values |
 |---|---|---|
 | `ENCODER_SCALE` | Encoder quadrature counts per mm | X: -1688 provisional; Y: -1688 temporary |
-| `MAX_VELOCITY` | Maximum joint speed | Current: 5 mm/s; final TBD |
+| `MAX_VELOCITY` | Maximum joint speed | Current: 20 mm/s (1200 mm/min); final TBD |
 | `MAX_ACCELERATION` | Maximum joint acceleration | Current: 20 mm/s²; final TBD |
 | `MIN_LIMIT` | Minimum permitted joint position | Determined from physical travel |
 | `MAX_LIMIT` | Maximum permitted joint position | Determined from physical travel |

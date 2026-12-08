@@ -1,6 +1,6 @@
 # Halshow settings
 # This file is generated automatically.
-wm geometry . 969x652+315+165
+wm geometry . 969x652+529+251
 placeFrames 0.393387314439946
 set ::ratio 0.393387314439946
 set ::old_w_leftf 160
@@ -27,6 +27,8 @@ set ::watchlist {
     pin+hm2_7i97.0.encoder.00.count
     pin+hm2_7i97.0.encoder.00.velocity
     pin+hm2_7i97.0.encoder.00.position
+    pin+hm2_7i97.0.encoder.02.rawcounts
+    pin+hm2_7i97.0.encoder.01.rawcounts
 }
 set ::workmode watchhal
 set ::watchInterval 100
